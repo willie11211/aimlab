@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body { margin: 0; overflow: hidden; background: #1a1a1a; font-family: 'Segoe UI', sans-serif; color: white; user-select: none; }
+        canvas { display: block; cursor: none; }
+        
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        
+        .panel { background: rgba(0, 0, 0, 0.8); padding: 2rem; border-radius: 8px; pointer-events: auto; text-align: center; border: 1px solid #444; }
+        .hud { position: absolute; top: 20px; left: 20px; font-size: 24px; font-weight: bold; text-shadow: 1px 1px 2px black; }
+        .timer { position: absolute; top: 20px; right: 20px; font-size: 24px; color: #ff4655; }
+        
+        input, button { display: block; margin: 10px auto; padding: 8px; width: 200px; font-size: 16px; }
+        button { background: #ff4655; color: white; border: none; cursor: pointer; font-weight: bold; }
+        button:hover { background: #e03e4c; }
+        label { display: block; margin-top: 10px; font-size: 14px; color: #ccc; }
+        
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="menu" class="panel">
+            <h2>AIM TRAINER LITE</h2>
+            
+            <label>靈敏度 (Sensitivity)</label>
+            <input type="number" id="sensitivity" value="1.0" step="0.1" min="0.1">
+            
+            <label>準心大小 (px)</label>
+            <input type="number" id="crosshairSize" value="6" min="2">
+            
+            <label>準心顏色</label>
+            <input type="color" id="crosshairColor" value="#00ff00">
+            
+            <label>單局時間 (秒)</label>
+            <input type="number" id="duration" value="60" min="10">
+
+            <button onclick="startGame()">開始練習 (點擊鎖定滑鼠)</button>
+        </div>
+
+        <div id="result" class="panel hidden">
+            <h2>練習結束</h2>
+            <p id="scoreDisplay"></p>
+            <p id="accDisplay"></p>
+            <button onclick="resetGame()">再次挑戰</button>
+        </div>
+    </div>
+
+    <div id="hud" class="hidden">
+        <div class="hud">分數: <span id="scoreVal">0</span></div>
+        <div class="timer" id="timeVal">60</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // 遊戲狀態
+    let state = {
+        isPlaying: false,
+        score: 0,
+        clicks: 0,
+        hits: 0,
+        timeLeft: 0,
+        lastTime: 0,
+        width: window.innerWidth,
+        height: window.innerHeight
+    };
+
+    // 玩家設定
+    let config = {
+        sens: 1.0,
+        chSize: 6,
+        chColor: '#00ff00',
+        radius: 40 // 目標半徑
+    };
+
+    // 準心位置
+    let crosshair = { x: state.width / 2, y: state.height / 2 };
+    
+    // 目標陣列
+    let targets = [];
+
+    // 初始化 Canvas
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        state.width = canvas.width;
+        state.height = canvas.height;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // 生成目標 (確保不重疊且在邊界內)
+    function spawnTarget() {
+        const padding = 100;
+        let valid = false;
+        let t = {};
+        
+        while (!valid) {
+            t = {
+                x: padding + Math.random() * (state.width - padding * 2),
+                y: padding + Math.random() * (state.height - padding * 2),
+                r: 0 // 動畫用半徑
+            };
+            
+            // 簡單防重疊
+            valid = true;
+            for (let other of targets) {
+                let dx = t.x - other.x;
+                let dy = t.y - other.y;
+                if (Math.sqrt(dx*dx + dy*dy) < config.radius * 2.2) {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        targets.push({ ...t, active: true });
+    }
+
+    // 遊戲循環
+    function loop(timestamp) {
+        if (!state.isPlaying) return;
+
+        const dt = (timestamp - state.lastTime) / 1000;
+        state.lastTime = timestamp;
+
+        // 更新時間
+        state.timeLeft -= dt;
+        if (state.timeLeft <= 0) {
+            endGame();
+            return;
+        }
+        document.getElementById('timeVal').innerText = Math.ceil(state.timeLeft);
+
+        // 清除畫布
+        ctx.fillStyle = '#1a1a1a';
+        ctx.fillRect(0, 0, state.width, state.height);
+
+        // 繪製網格背景
+        drawGrid();
+
+        // 繪製目標 (永遠保持3顆)
+        while (targets.length < 3) spawnTarget();
+
+        targets.forEach(t => {
+            if (t.r < config.radius) t.r += 2; // 出現動畫
+            
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+            ctx.fillStyle = '#00a8ff'; // 藍色球
+            ctx.fill();
+            
+            // 邊框
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'white';
+            ctx.stroke();
+        });
+
+        // 繪製準心
+        drawCrosshair();
+
+        requestAnimationFrame(loop);
+    }
+
+    function drawGrid() {
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 1;
+        const step = 100;
+        for (let x = 0; x < state.width; x += step) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, state.height); ctx.stroke();
+        }
+        for (let y = 0; y < state.height; y += step) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(state.width, y); ctx.stroke();
+        }
+    }
+
+    function drawCrosshair() {
+        ctx.strokeStyle = config.chColor;
+        ctx.lineWidth = 2;
+        const s = config.chSize;
+        const x = crosshair.x;
+        const y = crosshair.y;
+
+        ctx.beginPath();
+        // 十字
+        ctx.moveTo(x - s, y); ctx.lineTo(x + s, y);
+        ctx.moveTo(x, y - s); ctx.lineTo(x, y + s);
+        ctx.stroke();
+        
+        // 中心點
+        ctx.fillStyle = config.chColor;
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+    }
+
+    // 滑鼠移動處理 (Pointer Lock)
+    document.addEventListener('mousemove', (e) => {
+        if (!state.isPlaying) return;
+        
+        crosshair.x += e.movementX * config.sens;
+        crosshair.y += e.movementY * config.sens;
+
+        // 邊界限制
+        crosshair.x = Math.max(0, Math.min(state.width, crosshair.x));
+        crosshair.y = Math.max(0, Math.min(state.height, crosshair.y));
+    });
+
+    // 射擊處理
+    document.addEventListener('mousedown', (e) => {
+        if (!state.isPlaying || e.button !== 0) return;
+        
+        state.clicks++;
+        let hit = false;
+
+        // 反向遍歷以免移除錯誤索引
+        for (let i = targets.length - 1; i >= 0; i--) {
+            let t = targets[i];
+            let dx = crosshair.x - t.x;
+            let dy = crosshair.y - t.y;
+            
+            if (Math.sqrt(dx*dx + dy*dy) < config.radius) {
+                // 命中
+                hit = true;
+                state.hits++;
+                state.score += 750; // Aimlab Gridshot 基礎分
+                document.getElementById('scoreVal').innerText = state.score;
+                
+                // 移除並立刻生成
+                targets.splice(i, 1);
+                spawnTarget();
+                
+                // 播放簡單音效 (可選)
+                playHitSound();
+                break; // 一次只打一顆
+            }
+        }
+        
+        if (!hit) {
+            state.score = Math.max(0, state.score - 50); // 扣分懲罰
+            document.getElementById('scoreVal').innerText = state.score;
+        }
+    });
+
+    function startGame() {
+        // 讀取設定
+        config.sens = parseFloat(document.getElementById('sensitivity').value);
+        config.chSize = parseInt(document.getElementById('crosshairSize').value);
+        config.chColor = document.getElementById('crosshairColor').value;
+        state.timeLeft = parseInt(document.getElementById('duration').value);
+
+        // UI 切換
+        document.getElementById('menu').classList.add('hidden');
+        document.getElementById('result').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+
+        // 重置狀態
+        state.score = 0;
+        state.clicks = 0;
+        state.hits = 0;
+        targets = [];
+        crosshair = { x: state.width / 2, y: state.height / 2 };
+        document.getElementById('scoreVal').innerText = '0';
+
+        // 啟動 Pointer Lock
+        canvas.requestPointerLock = canvas.requestPointerLock || canvas.mozRequestPointerLock;
+        canvas.requestPointerLock();
+
+        state.isPlaying = true;
+        state.lastTime = performance.now();
+        requestAnimationFrame(loop);
+    }
+
+    function endGame() {
+        state.isPlaying = false;
+        document.exitPointerLock();
+        
+        const acc = state.clicks > 0 ? ((state.hits / state.clicks) * 100).toFixed(1) : 0;
+        
+        document.getElementById('scoreDisplay').innerText = `最終分數: ${state.score}`;
+        document.getElementById('accDisplay').innerText = `命中率: ${acc}%`;
+        
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('result').classList.remove('hidden');
+        document.getElementById('ui-layer').style.pointerEvents = 'none'; // 暫時
+        setTimeout(() => {
+             document.getElementById('ui-layer').style.pointerEvents = 'auto'; // 恢復點擊
+        }, 100);
+    }
+
+    function resetGame() {
+        document.getElementById('result').classList.add('hidden');
+        document.getElementById('menu').classList.remove('hidden');
+    }
+    
+    // 簡單合成音效
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playHitSound() {
+        if(audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.1);
+    }
+</script>
+</body>
+</html>
